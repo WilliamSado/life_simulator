@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>欲望与赛博人生模拟器 (NSFW)</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --text-color: #e0e0e0;
+            --accent-color: #ff4081;
+            --card-bg: #1e1e1e;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+        }
+        #game-container {
+            width: 100%;
+            max-width: 600px;
+            background: var(--card-bg);
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+        }
+        h1 { text-align: center; color: var(--accent-color); font-size: 24px; margin-bottom: 5px; }
+        .subtitle { text-align: center; color: #888; font-size: 12px; margin-bottom: 20px; }
+        .panel { display: none; }
+        .panel.active { display: block; }
+        
+        /* 属性加点样式 */
+        .attr-row { display: flex; justify-content: space-between; align-items: center; margin: 15px 0; }
+        .btn-group { display: flex; gap: 10px; }
+        button {
+            background: #333; color: white; border: none; padding: 8px 16px; 
+            border-radius: 6px; cursor: pointer; font-weight: bold; transition: 0.2s;
+        }
+        button:hover { background: var(--accent-color); }
+        button:disabled { background: #222; color: #555; cursor: not-allowed; }
+        
+        #start-btn, #next-btn, #restart-btn {
+            width: 100%; padding: 12px; background: var(--accent-color); font-size: 16px; margin-top: 20px;
+        }
+
+        /* 游戏运行日志样式 */
+        #status-bar {
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+            background: #151515; padding: 10px; border-radius: 6px; text-align: center; font-size: 14px;
+        }
+        #log-container {
+            height: 400px; overflow-y: auto; border: 1px solid #333; 
+            margin-top: 15px; padding: 10px; border-radius: 6px; background: #161616;
+        }
+        .log-item { margin-bottom: 12px; line-height: 1.5; font-size: 15px; border-bottom: 1px solid #222; padding-bottom: 8px; }
+        .age-tag { color: var(--accent-color); font-weight: bold; margin-right: 8px; }
+        .nsfw { color: #ff79c6; font-style: italic; } /* NSFW事件特殊颜色提示 */
+        
+        /* 天选天赋样式 */
+        .talent-list { margin: 15px 0; }
+        .talent-item { 
+            background: #252525; padding: 10px; margin: 8px 0; border-radius: 6px; 
+            cursor: pointer; border: 1px solid #444; 
+        }
+        .talent-item.selected { border-color: var(--accent-color); background: #2d1b24; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1>欲望与赛博人生模拟器</h1>
+    <div class="subtitle">警告：包含成人、成人幽默与不适内容 (NSFW)</div>
+
+    <!-- 界面1：天赋选择 -->
+    <div id="panel-talent" class="panel active">
+        <h3>请选择3个初始天赋：</h3>
+        <div id="talent-pool" class="talent-list"></div>
+        <button id="to-attr-btn">下一步：分配属性</button>
+    </div>
+
+    <!-- 界面2：属性分配 -->
+    <div id="panel-attr" class="panel">
+        <h3>分配初始属性 (可用点数: <span id="rem-points">100</span>)</h3>
+        <div id="attr-sliders"></div>
+        <button id="start-btn">转世投胎</button>
+    </div>
+
+    <!-- 界面3：游戏进行中 -->
+    <div id="panel-game" class="panel">
+        <div id="status-bar">
+            <div>颜值: <span id="stat-chr">0</span></div>
+            <div>智力: <span id="stat-int">0</span></div>
+            <div>体质: <span id="stat-str">0</span></div>
+            <div>家境: <span id="stat-mny">0</span></div>
+        </div>
+        <div id="log-container"></div>
+        <button id="next-btn">下一年</button>
+        <button id="restart-btn" style="display:none;">重新来过</button>
+    </div>
+</div>
+
+<script type="module">
+    import {eventsData} from './events/events.js';
+    import {talentsData} from './talents/talentsData.js';
+
+// --- 游戏主逻辑引擎 ---
+let player = { age: 0, chr: 0, int: 0, str: 0, mny: 0, lif: 10, selectedTalents: [] };
+let totalPoints = 100;
+// 记录本局游戏中已经触发过的事件ID
+let triggeredEvents = new Set();
+let currentPoints = 100;
+const attrs = ["chr", "int", "str", "mny"];
+const attrNames = { chr: "颜值", int: "智力", str: "体质", mny: "家境" };
+
+function initGame() {
+    player = { age: 0, chr: 0, int: 0, str: 0, mny: 0, lif: 180, selectedTalents: [] };
+    currentPoints = totalPoints;
+    
+    // 核心新增：重新开始游戏时，清空已触发事件的记录
+    triggeredEvents.clear(); 
+    
+    document.getElementById("log-container").innerHTML = "";
+    document.getElementById("next-btn").style.display = "block";
+    document.getElementById("restart-btn").style.display = "none";
+    
+    switchPanel("panel-talent");
+    renderTalents();
+}
+
+function switchPanel(panelId) {
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    document.getElementById(panelId).classList.add('active');
+}
+
+// 渲染天赋
+function renderTalents() {
+    const pool = document.getElementById("talent-pool");
+    pool.innerHTML = "";
+    talentsData.forEach(t => {
+        const div = document.createElement("div");
+        div.className = "talent-item";
+        div.innerText = `${t.name} : ${t.desc}`;
+        div.onclick = () => {
+            if (player.selectedTalents.includes(t.id)) {
+                player.selectedTalents = player.selectedTalents.filter(id => id !== t.id);
+                div.classList.remove("selected");
+            } else if (player.selectedTalents.length < 3) {
+                player.selectedTalents.push(t.id);
+                div.classList.add("selected");
+            }
+        };
+        pool.appendChild(div);
+    });
+}
+
+function goToAttributes() {
+    if (player.selectedTalents.length < 1) {
+        alert("请至少选择一个天赋体验人生！");
+        return;
+    }
+    switchPanel("panel-attr");
+    renderAttributes();
+}
+
+// 渲染加点
+function renderAttributes() {
+    const container = document.getElementById("attr-sliders");
+    container.innerHTML = "";
+    document.getElementById("rem-points").innerText = currentPoints;
+    
+    // 1. 先生成没有内联 oninput 的干净输入框
+    attrs.forEach(a => {
+        const row = document.createElement("div");
+        row.className = "attr-row";
+        row.innerHTML = `
+            <span>${attrNames[a]}:</span>
+            <input type="number" id="input-${a}" value="${player[a]}" min="0" max="100" 
+                   style="width: 70px; background: #222; color: #fff; border: 1px solid #444; padding: 6px; border-radius: 4px; text-align: center; font-size: 16px;">
+        `;
+        container.appendChild(row);
+    });
+
+    // 2. 核心修复：在模块内部通过 addEventListener 动态绑定 input 事件
+    attrs.forEach(a => {
+        const inputEl = document.getElementById(`input-${a}`);
+        if (inputEl) {
+            inputEl.addEventListener("input", validatePoints);
+        }
+    });
+
+    // 3. 初始化校验一次
+    validatePoints(); 
+}
+
+// 实时校验输入的点数
+function validatePoints() {
+    let allocated = 0;
+    let hasError = false;
+
+    // 遍历四个属性计算总共分配了多少点
+    attrs.forEach(a => {
+        const inputEl = document.getElementById(`input-${a}`);
+        if (!inputEl) return;
+
+        let val = parseInt(inputEl.value);
+        
+        if (isNaN(val) || val < 0) {
+            val = 0;
+            inputEl.style.borderColor = "#ff4444";
+            hasError = true;
+        } else {
+            inputEl.style.borderColor = "#444";
+        }
+
+        player[a] = val; // 将值存回 player 对象
+        allocated += val;
+    });
+
+    // 计算剩余点数
+    currentPoints = totalPoints - allocated;
+    
+    // 找到显示的 span
+    const remPointsEl = document.getElementById("rem-points");
+    const startBtn = document.getElementById("start-btn");
+
+    // 这一行是关键：确保更新页面显示
+    remPointsEl.innerText = currentPoints;
+
+    // 校验逻辑
+    if (currentPoints < 0 || hasError) {
+        remPointsEl.style.color = "#ff4444";
+        remPointsEl.innerText = currentPoints < 0 ? `超支了 ${Math.abs(currentPoints)} 点！` : "输入有误！";
+        startBtn.disabled = true;
+        startBtn.style.opacity = "0.5";
+    } else {
+        remPointsEl.style.color = "#ff4081";
+        startBtn.disabled = false;
+        startBtn.style.opacity = "1";
+    }
+}
+
+function adjustAttr(attr, delta) {
+    if (delta > 0 && currentPoints > 0) {
+        player[attr]++;
+        currentPoints--;
+    } else if (delta < 0 && player[attr] > 0) {
+        player[attr]--;
+        currentPoints++;
+    }
+    document.getElementById("rem-points").innerText = currentPoints;
+    document.getElementById(`val-${attr}`).innerText = player[attr];
+}
+
+// 开始游戏
+function startGame() {
+    // 如果有点数没用完，给个温馨提示（但允许投胎，毕竟地狱开局也是一种玩法）
+    if (currentPoints > 0) {
+        if (!confirm(`你还有 ${currentPoints} 点属性没分配，确定要直接当个‘白板牛马’投胎吗？`)) return;
+    }
+    
+    // 应用天赋属性加成
+    player.selectedTalents.forEach(tid => {
+        const t = talentsData.find(x => x.id === tid);
+        if (t && t.effect) {
+            for (let k in t.effect) player[k] += t.effect[k];
+        }
+    });
+    
+    switchPanel("panel-game");
+    updateStatusBar();
+    nextYear(); // 0岁出生
+}
+
+function updateStatusBar() {
+    attrs.forEach(a => {
+        document.getElementById(`stat-${a}`).innerText = player[a];
+    });
+}
+
+// 核心：年岁推进与事件随机算法
+function nextYear() {
+    if (player.str <= 0 || player.lif <= 0) {
+        gameOver();
+        return;
+    }
+
+    let eventPool = [];
+    // 根据年龄划分子事件库
+    if (player.age === 0) {
+        eventPool = eventsData.childhood.filter(e => e.id === 101 || e.id === 102); 
+    } else if (player.age >= 1 && player.age <= 6) {
+        // 核心修改：1~6岁期间，强行让可触发的事件库为空！
+        eventPool = []; 
+    } else if (player.age < 12) {
+        // 7~11岁正常触发童年事件
+        eventPool = eventsData.childhood;
+    } else if (player.age < 18) {
+        eventPool = eventsData.youth;
+    } else {
+        eventPool = eventsData.adult;
+    }
+
+    // 2. 筛选符合条件的事件：未出生剔除出生事件 + 属性满足 + 【核心：过滤已触发事件】
+    let availableEvents = eventPool.filter(e => {
+        if (player.age > 0 && (e.id === 101 || e.id === 102)) return false;
+        if (triggeredEvents.has(e.id)) return false;
+        
+        // 核心修改：执行 trigger 时，把 player 和 triggeredEvents 都传过去
+        if (e.trigger) return e.trigger(player, triggeredEvents); 
+        return true;
+    });
+
+    // 3. 保底机制：如果该年龄段所有合规事件都经历过了，触发保底平淡事件（不记录ID）
+    let randomEvent;
+    if (availableEvents.length === 0) {
+        randomEvent = { text: "今年过得风平浪静，没有发生什么特别的事情。", effect: {} };
+    } else {
+        // 随机抽取一件未经历的事件
+        randomEvent = availableEvents[Math.floor(Math.random() * availableEvents.length)];
+        // 核心：将抽到的事件ID存入已触发集合
+        if (randomEvent.id) {
+            triggeredEvents.add(randomEvent.id);
+        }
+    }
+    
+// === 核心修复：解析动态文本 ===
+    let finalMsg = "";
+    if (typeof randomEvent.text === "function") {
+        // 如果是函数，传入参数执行它，获取返回的“人话”字符串
+        finalMsg = randomEvent.text(player, triggeredEvents);
+    } else {
+        // 如果是普通字符串，直接赋值
+        finalMsg = randomEvent.text;
+    }
+
+    // 4. 执行事件后果 (确保后果在文本解析后正常计算)
+    if (randomEvent.effect) {
+        for (let k in randomEvent.effect) {
+            player[k] = Math.max(0, player[k] + randomEvent.effect[k]);
+        }
+    }
+
+    // 打印日志
+    const logContainer = document.getElementById("log-container");
+    const item = document.createElement("div");
+    item.className = "log-item";
+    if (randomEvent.nsfw) item.classList.add("nsfw");
+    
+    // 关键修改：渲染解析后的 finalMsg，而不是 randomEvent.text
+    item.innerHTML = `<span class="age-tag">【${player.age}岁】</span>${finalMsg}`;
+    logContainer.appendChild(item);
+    logContainer.scrollTop = logContainer.scrollHeight;
+
+    // 年龄、寿命、体质自然消耗
+    player.age++;
+    player.lif--;
+    if (player.age > 30) player.str--; // 过了30岁，体质每年自然衰退
+    
+    updateStatusBar();
+}
+
+function gameOver() {
+    const logContainer = document.getElementById("log-container");
+    
+    // 修复：将 eventsData.death 修正为 eventsData.endings
+    let availableDeaths = eventsData.endings.filter(d => {
+        if (d.trigger) return d.trigger(player);
+        return true;
+    });
+
+    // 2. 如果有多个死法符合，随机抽一个最搞笑的
+    const finalDeath = availableDeaths[Math.floor(Math.random() * availableDeaths.length)];
+    
+    // 3. 计算本局游戏的总评级 (根据最终属性)
+    let rating = "【底层牛马】";
+    const totalScore = player.chr + player.int + player.str + player.mny;
+    if (totalScore > 25) rating = "【欲望大亨】";
+    if (totalScore > 15 && player.mny > 6) rating = "【暴发户】";
+    if (player.chr > 7 && player.str < 2) rating = "【被掏空的男高/尤物】";
+    if (player.int > 8 && player.mny < 3) rating = "【穷酸极客】";
+    if (player.age >= 80) rating = "【百战不殆老司机】";
+
+    // 4. 打印极其显眼的死亡日志
+    const item = document.createElement("div");
+    item.className = "log-item";
+    item.style.background = "#2a1414"; // 暴毙专用暗红色背景
+    item.style.borderLeft = "5px solid #ff4444";
+    item.style.padding = "15px";
+    item.style.marginTop = "20px";
+    
+    item.innerHTML = `
+        <span style="color:#ff4444; font-size:18px; font-weight:bold;">☠️ 游戏结束 ☠️</span><br><br>
+        <strong>原因：</strong>${finalDeath.text}<span style="color:#ff4081; font-weight:bold; font-size:18px;">${player.age - 1}</span> 岁。<br><br>
+        <hr style="border-color:#442222;">
+        <span style="color:#ffb86c;">★ 本世终审评级：${rating}</span><br>
+        <span style="font-size:12px; color:#888;">最终属性 -> 颜值:${player.chr} | 智力:${player.int} | 体质:${player.str} | 财富:${player.mny}</span>
+    `;
+    
+    logContainer.appendChild(item);
+    logContainer.scrollTop = logContainer.scrollHeight;
+
+    // 切换按钮
+    document.getElementById("next-btn").style.display = "none";
+    document.getElementById("restart-btn").style.display = "block";
+}
+
+document.getElementById("to-attr-btn").addEventListener("click", goToAttributes);
+document.getElementById("start-btn").addEventListener("click", startGame);
+document.getElementById("next-btn").addEventListener("click", nextYear);
+document.getElementById("restart-btn").addEventListener("click", initGame);
+
+// 初始化
+initGame();
+</script>
+
+</body>
+</html>
